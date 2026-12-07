@@ -32,7 +32,7 @@ jobs:
 
       - name: Swift-Pakete laden
         working-directory: firefox-ios
-        run: xcodebuild -resolvePackageDependencies -project Client.xcodeproj -scheme Firefox
+        run: xcodebuild -resolvePackageDependencies -project Client.xcodeproj -scheme Firefox -derivedDataPath "$RUNNER_TEMP/dd" -skipMacroValidation -skipPackagePluginValidation
 
       - name: App bauen (ohne Signatur)
         working-directory: firefox-ios
@@ -45,6 +45,8 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
             COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
