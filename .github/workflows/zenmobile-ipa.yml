@@ -1,0 +1,84 @@
+name: ZenMobile IPA bauen
+
+on:
+  push:
+    branches: [zenmobile]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Neuestes Xcode auswählen
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Bootstrap (Nimbus, User-Scripts)
+        run: ./bootstrap.sh firefox
+
+      - name: Swift-Pakete laden
+        working-directory: firefox-ios
+        run: xcodebuild -resolvePackageDependencies -project Client.xcodeproj -scheme Firefox
+
+      - name: App bauen (ohne Signatur)
+        working-directory: firefox-ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Client.xcodeproj \
+            -scheme Firefox \
+            -configuration Firefox \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*ZenMobile|BUILD (SUCCEEDED|FAILED)|\*\* " || true
+          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log"
+
+      - name: Build-Log bei Fehler hochladen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+
+      - name: IPA packen (Extensions entfernen)
+        run: |
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Firefox-iphoneos/*.app | head -1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          rm -rf Payload/*.app/PlugIns Payload/*.app/Watch Payload/*.app/Extensions
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleDisplayName" Payload/*.app/Info.plist
+          zip -qry ZenMobile.ipa Payload
+          ls -lh ZenMobile.ipa
+
+      - name: IPA als Artefakt hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZenMobile-ipa
+          path: ZenMobile.ipa
+          if-no-files-found: error
+
+      - name: Release anlegen (nur bei Tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ZenMobile.ipa
